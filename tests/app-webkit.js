@@ -34,6 +34,21 @@
   webkit.messageHandlers.qaResult.postMessage({progress:'APP SCRIPT LOADED'});await B.ready;
   await check('Published app starts empty without seeded groups or a production demo generator',()=>{assert(B.state.p.sources.length===0&&B.getGroup().samples.length===0&&B.getGroup().objects.length===0,'Production startup is not empty');assert(typeof B.demoProject==='undefined','Production demo generator leaked into runtime');});
   await check('Import before designing groups retains originals without fabricating lanes or ROIs',async()=>{const fixture=B.syntheticProject(),preview=fixture.sources[0].url,bytes=B.unbase64(preview.split(',')[1]);await B.importFiles([new File([bytes],'USER-selected.png',{type:'image/png'})]);assert(B.state.p.sources.length===1,'Source was not imported');assert(B.getGroup().samples.length===0,'Samples were fabricated');assert(B.getGroup().objects[0].rois.length===0,'ROIs were fabricated');B.validate(B.state.p);});
+  await check('BMP imports use actual palette and BGR colors and preserve original file bytes',async()=>{
+    const samples=[
+      {file:'SYNTHETIC-indexed.bmp',encoded:'Qk1CAAAAAAAAAD4AAAAoAAAAAgAAAAEAAAABAAgAAAAAAAQAAAAAAAAAAAAAAAIAAAAAAAAAERERANPT0wAAAQAA',gray:'17,211',rgb:'17,17,17,211,211,211'},
+      {file:'SYNTHETIC-color.bmp',encoded:'Qk0+AAAAAAAAADYAAAAoAAAAAgAAAAEAAAABABgAAAAAAAgAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AP8AAAA=',gray:'76,150',rgb:'255,0,0,0,255,0'}
+    ];
+    assert(one('#images-input').accept.includes('.bmp'),'BMP hidden from picker');
+    for(const sample of samples){
+      await B.importFiles([new File([B.unbase64(sample.encoded)],sample.file,{type:'image/bmp'})]);
+      const source=B.state.p.sources.find(v=>v.name===sample.file);
+      assert(source&&source.width===2&&source.height===1,'BMP import failed');
+      assert(String(B.unbase64(source.pixels))===sample.gray&&String(B.unbase64(source.rgbPixels))===sample.rgb,'BMP pixels changed');
+      assert(B.base64(B.sourceDownload(source).bytes)===sample.encoded,'Original BMP changed');
+    }
+    B.validate(JSON.parse(JSON.stringify(B.state.p)));
+  });
   const defaults=JSON.parse(JSON.stringify(B.state.ui));
   const reset=()=>{B.state.p=B.syntheticProject();B.state.ui={...JSON.parse(JSON.stringify(defaults)),tab:'design',group:B.state.p.activeGroup,selected:[],analysisId:'',modal:null};B.state.past=[];B.state.future=[];B.render();};
   reset();

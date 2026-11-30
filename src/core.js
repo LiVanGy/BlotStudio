@@ -89,7 +89,7 @@
       const expected=s.width*s.height*(s.bitDepth/8);
       if(!text(s.pixels)||s.pixels.length!==Math.ceil(expected/3)*4||!/^[A-Za-z0-9+/]*={0,2}$/.test(s.pixels))throw Error('原始像素长度不匹配，不能打开损坏的项目。');
       try{if(atob(s.pixels).length!==expected)throw Error();}catch{throw Error('原始像素长度不匹配，不能打开损坏的项目。');}
-      if(s.original!==undefined&&(!text(s.original)||!/^data:image\/(png|jpeg|webp|tiff);base64,[A-Za-z0-9+/]*={0,2}$/.test(s.original)))throw Error('原始文件数据格式无效。');
+      if(s.original!==undefined&&(!text(s.original)||!/^data:image\/(png|jpeg|webp|bmp|tiff);base64,[A-Za-z0-9+/]*={0,2}$/.test(s.original)))throw Error('原始文件数据格式无效。');
       if(s.rgbPixels!==undefined&&(!text(s.rgbPixels)||!/^([A-Za-z0-9+/]*={0,2})$/.test(s.rgbPixels)||atob(s.rgbPixels).length!==s.width*s.height*3))throw Error('原始 RGB 像素长度无效。');
       Object.freeze(s);sources.set(s.id,s);validatedSources.add(s);
     }
