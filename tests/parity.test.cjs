@@ -156,3 +156,13 @@ test('different per-image 16-to-8 scaling ranges are traceable and cannot form a
   ]);
   assert.equal(native[0].controlRatio,1);
 });
+
+test('legacy projects and named lane designs validate after serialization',()=>{
+  const p=B.blankProject();
+  assert.doesNotThrow(()=>B.validate(p));
+  const preset={name:'Two groups',mode:'linear',repeats:2,groups:'A,B',factors:'',conditions:''};
+  p.designPresets=[preset];
+  assert.doesNotThrow(()=>B.validate(JSON.parse(JSON.stringify(p))));
+  p.designPresets.push({...preset});assert.throws(()=>B.validate(p),/预设/);
+  p.designPresets=[{...preset,repeats:0}];assert.throws(()=>B.validate(p),/样本数/);
+});

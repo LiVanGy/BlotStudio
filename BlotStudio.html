@@ -175,6 +175,10 @@ h1{color:#1d1d1f;font-size:23px;font-weight:650;letter-spacing:-.55px}h2,h3{colo
 /* Secondary text stays readable on the neutral content plane. */
 .brand-caption,.hint,.analysis-caption,.field>span,.disclosure-body .field>span,.workspace-empty p,.statusbar,.statusbar .save-status,.statusbar .demo-status{color:#6e6e73}
 
+.lane-review{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:8px 0 12px}
+.lane-review .field{margin:0;max-width:100%}
+.lane-review>span{color:#525f68;font-size:12px;overflow-wrap:anywhere}
+
 /* Live, individual lenses. The quiet centre and narrow illuminated perimeter
    follow Apple's actual Done / Share / Landmarks control references. */
 button[data-button-glass][data-live-glass-host]{isolation:isolate;overflow:hidden;box-sizing:border-box;border:1px solid rgba(110,120,137,.08);border-radius:999px;background:rgba(255,255,255,.13);box-shadow:0 1px 4px rgba(12,21,38,.045);transition:transform .25s cubic-bezier(.2,.85,.2,1.15),background .2s,box-shadow .2s}
@@ -280,6 +284,23 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
   B.blankProject=()=>{const g=B.blankGroup();return {format:'BlotStudio',version:1,id:B.uid(),name:'WB 实验项目',activeGroup:g.id,groups:[g],sources:[],sampleLibrary:[],antibodies:[],plan:[],audit:[],demo:false};};
   B.assertRect=(s,r,label='选区')=>{if(!r||![r.x,r.y,r.w,r.h].every(Number.isFinite)||r.x<0||r.y<0||r.w<=0||r.h<=0||r.x+r.w>s.width+1e-7||r.y+r.h>s.height+1e-7)throw Error(label+' 超出原图范围或尺寸无效。');return r;};
   const validatedSources=new WeakSet();
+  const split=s=>String(s||'').split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);
+  B.designSamples=config=>{
+    const repeats=Number(config.repeats??1);if(!Number.isInteger(repeats)||repeats<1||repeats>200)throw Error('每组样本数必须为 1–200。');
+    let rows=[];
+    if(config.mode==='linear')rows=split(config.groups).map(group=>({group,factors:{分组:group}}));
+    else if(config.mode==='matrix'){
+      const factors=String(config.factors||'').split('\n').filter(s=>s.trim()).map(line=>{const at=line.search(/[:：]/);if(at<1)throw Error('因素请写成“因素名:水平1,水平2”。');return{name:line.slice(0,at).trim(),levels:split(line.slice(at+1))};});
+      if(!factors.length||factors.length>5||factors.some(f=>!f.levels.length)||new Set(factors.map(f=>f.name)).size!==factors.length)throw Error('请设置 1–5 个不重名且有水平的因素。');
+      rows=[{factors:{}}];for(const f of factors){if(rows.length*f.levels.length*repeats>200)throw Error('设计超过 200 条泳道。');rows=rows.flatMap(r=>f.levels.map(v=>({factors:{...r.factors,[f.name]:v}})));}rows=rows.map(r=>({...r,group:Object.values(r.factors).join(' / ')}));
+    }else if(config.mode==='conditions'){
+      const conditions=String(config.conditions||'').split('\n').filter(s=>s.trim()).map(line=>{const at=line.search(/[:：]/);if(at<1)throw Error('条件请写成“条件名:-,+,-,+”。');return{name:line.slice(0,at).trim(),values:split(line.slice(at+1)).map(v=>v==='−'?'-':v)};});
+      const count=conditions[0]?.values.length;if(!count||conditions.some(c=>c.values.length!==count||c.values.some(v=>!['+','-'].includes(v)))||new Set(conditions.map(c=>c.name)).size!==conditions.length)throw Error('各条件必须具有相同泳道数，且只使用 + 或 -。');
+      rows=Array.from({length:count},(_,i)=>{const factors=Object.fromEntries(conditions.map(c=>[c.name,c.values[i]]));return{factors,group:Object.entries(factors).map(([k,v])=>k+v).join(' / ')};});
+    }else throw Error('实验设计模式无效。');
+    if(!rows.length||rows.length*repeats>200)throw Error('请设置 1–200 条泳道。');
+    const counts=new Map();return rows.flatMap(r=>Array.from({length:repeats},()=>{const replicate=(counts.get(r.group)||0)+1;counts.set(r.group,replicate);return{...r,replicate,include:true};})).map((s,i)=>({...s,id:'S'+(i+1)}));
+  };
   B.validate = p => {
     const id=v=>typeof v==='string'&&/^[-\w]+$/.test(v),text=v=>typeof v==='string',color=v=>typeof v==='string'&&/^(#[a-fA-F0-9]{3}|#[a-fA-F0-9]{4}|#[a-fA-F0-9]{6}|#[a-fA-F0-9]{8}|none|transparent)$/.test(v);
     if(p?.format!=='BlotStudio'||p.version!==1||!id(p.id)||!text(p.name)||!Array.isArray(p.groups)||!Array.isArray(p.sources)||!Array.isArray(p.audit)||!p.groups.length)throw Error('不是可识别的 BlotStudio v1 项目。');
@@ -294,6 +315,16 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
       if(s.original!==undefined&&(!text(s.original)||!/^data:image\/(png|jpeg|webp|tiff);base64,[A-Za-z0-9+/]*={0,2}$/.test(s.original)))throw Error('原始文件数据格式无效。');
       if(s.rgbPixels!==undefined&&(!text(s.rgbPixels)||!/^([A-Za-z0-9+/]*={0,2})$/.test(s.rgbPixels)||atob(s.rgbPixels).length!==s.width*s.height*3))throw Error('原始 RGB 像素长度无效。');
       Object.freeze(s);sources.set(s.id,s);validatedSources.add(s);
+    }
+    if(p.designPresets!==undefined){
+      const presets=p.designPresets;
+      if(!Array.isArray(presets)||presets.length>200)throw Error('每个项目最多保存 200 个分组预设。');
+      const names=new Set();
+      for(const v of presets){
+        if(!v||!text(v.name)||!v.name.trim()||v.name.length>80||names.has(v.name)||
+          !['groups','factors','conditions'].every(key=>text(v[key])))throw Error('分组预设无效。');
+        names.add(v.name);B.designSamples(v);
+      }
     }
     if(p.topics!==undefined&&(!Array.isArray(p.topics)||p.topics.length>200||p.topics.some(v=>!text(v)||!v.trim())))throw Error('课题目录无效。');
     if(p.experiments!==undefined&&(!Array.isArray(p.experiments)||p.experiments.length>500||p.experiments.some(v=>!v||!text(v.topic)||!text(v.name))))throw Error('实验目录无效。');
@@ -1309,15 +1340,23 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
     const {p,ui}=B.state,g=B.getGroup(),o=B.getAnalysis(),s=o&&p.sources.find(s=>s.id===o.sourceId);if(!o||!s)return'<section class="content-page empty-page">'+ic('image',48)+'<h1>从一张原始 WB 图像开始</h1><p>导入 PNG、JPEG 或 8/16-bit TIFF，再框选条带和背景。</p>'+B.btn('import','导入原始图像','image','class="primary"')+'</section>';
     const cropMode=ui.analysisTool==='crop',rotation=o.analysis?.rotation||0;
     const separateFrames=cropMode&&rotation!==0;
-    const src={...o,x:0,y:0,w:s.width,h:s.height,rotation:cropMode?0:rotation,crop:{x:0,y:0,w:s.width,h:s.height},flipX:false,flipY:false,strokeWidth:0},rois=separateFrames?[]:o.rois,records=B.records(p,g).filter(r=>r.objectId===o.id),z=Math.min(1.2,Math.max(.15,ui.analysisZoom||Math.min(900/s.width,420/s.height)));
+    const src={...o,x:0,y:0,w:s.width,h:s.height,rotation:cropMode?0:rotation,crop:{x:0,y:0,w:s.width,h:s.height},flipX:false,flipY:false,strokeWidth:0},rois=separateFrames?[]:o.rois,records=B.records(p,g).filter(r=>r.objectId===o.id).sort((a,b)=>a.lane-b.lane),z=Math.min(1.2,Math.max(.15,ui.analysisZoom||Math.min(900/s.width,420/s.height)));
+    const measured=new Set(records.map(r=>r.lane));
+    const missing=g.samples.map((_,i)=>i+1).filter(lane=>!measured.has(lane));
+    const current=records.findIndex(r=>r.roi.id===ui.roiId);
+    const step=(label,target)=>B.btn('roi-select',label,'',target?'data-id="'+e(target.roi.id)+'"':'disabled');
+    const review=cropMode||!g.samples.length?'':'<div class="lane-review">'+
+      (records.length?B.select('analysis-ui','roiId',current<0?'':ui.roiId,[['','选择条带'],...records.map(r=>[r.roi.id,'泳道 '+r.lane+' · '+r.sampleId+' · '+r.group+(r.issue?'（需核查）':'')])],'逐泳道核查')+
+      step('上一条',records[current-1])+step('下一条',records[current+1]):'')+
+      '<span>已框选 '+measured.size+' / '+g.samples.length+' 条泳道'+(missing.length?' · 缺少 ROI：'+missing.join('、'):'')+'</span></div>';
     const roiMarkup=(r,i)=>{
       const method=o.analysis&&(r.shape||o.analysis.method);
       const shape=method==='ellipse'
         ?'<ellipse cx="'+(r.x+r.w/2)+'" cy="'+(r.y+r.h/2)+'" rx="'+r.w/2+'" ry="'+r.h/2
         :'<rect x="'+r.x+'" y="'+r.y+'" width="'+r.w+'" height="'+r.h;
-      return '<g data-roi="'+r.id+'">'+shape+'" fill="'+(ui.roiId===r.id?'#13897d30':'#13897d15')+'" stroke="#13897d" stroke-width="'+1.5/z+'"/><text x="'+(r.x+2/z)+'" y="'+Math.max(12/z,r.y-3/z)+'" font-size="'+12/z+'" fill="#0b6f65">'+(i+1)+'</text></g>';
+      return '<g data-roi="'+r.id+'">'+shape+'" fill="'+(ui.roiId===r.id?'#13897d30':'#13897d15')+'" stroke="#13897d" stroke-width="'+1.5/z+'"/><text x="'+(r.x+2/z)+'" y="'+Math.max(12/z,r.y-3/z)+'" font-size="'+12/z+'" fill="#0b6f65">' +((r.sampleIndex??i)+1)+'</text></g>';
     };
-    return'<section class="analysis-page"><div class="page-heading"><div><h1>原图与灰度分析</h1><p>'+e(s.name)+' <span class="tag">'+s.bitDepth+'-bit 原始像素</span> '+s.width+' × '+s.height+' px</p></div>'+B.btn('original','导出原始文件','save')+'</div><div class="analysis-settings">'+B.select('analysis-ui','analysisId',o.id,g.objects.filter(v=>v.type==='image').map(v=>[v.id,v.protein||v.name]),'图像')+B.input('analysis','protein',o.protein,'蛋白')+B.input('analysis','mw',o.mw,'分子量 kDa')+B.select('analysis','referenceId',o.referenceId,[['','不归一到参照'],...g.objects.filter(v=>v.type==='image'&&v.id!==o.id).map(v=>[v.id,v.protein||v.name])],'参照蛋白')+B.select('analysis','polarity',o.polarity,[['dark','深色条带 / 浅背景'],['light','浅色条带 / 深背景']],'信号方向')+'</div><div class="analysis-tools">'+[['roi','框选条带','rect'],['background','框选背景','rect'],['crop','框选裁剪','crop']].map(([id,t,icon])=>B.btn('analysis-tool',t,icon,'data-id="'+id+'" class="'+(ui.analysisTool===id?'chosen':'')+'"')).join('')+B.btn('auto-rois','按泳道生成 ROI','grid')+B.btn('copy-rois','同步到其他蛋白','copy')+B.btn('clear-rois','清空 ROI','trash')+B.btn('clear-bg','清除背景','close')+'<span class="toolbar-spacer"></span>'+B.ib('analysis-zoom-out','缩小原图','minus')+'<span>'+Math.round(z*100)+'%</span>'+B.ib('analysis-zoom-in','放大原图','plus')+'</div><div class="analysis-image-scroll"><svg '+(cropMode?'data-display-crop="true" ':'')+'id="analysis-image" width="'+s.width*z+'" height="'+s.height*z+'" viewBox="0 0 '+s.width+' '+s.height+'" role="img" aria-label="原图 ROI 框选区">'+B.objectMarkup(src,p.sources)+(cropMode||!rotation?'<rect x="'+o.crop.x+'" y="'+o.crop.y+'" width="'+o.crop.w+'" height="'+o.crop.h+'" fill="none" stroke="#d6952d" stroke-width="'+1.5/z+'" stroke-dasharray="6 4" pointer-events="none"/>':'')+rois.map(roiMarkup).join('')+(o.background&&!separateFrames?'<rect x="'+o.background.x+'" y="'+o.background.y+'" width="'+o.background.w+'" height="'+o.background.h+'" fill="#477bc020" stroke="#477bc0" stroke-width="'+1.5/z+'"/>':'')+(ui.analysisRect?'<rect x="'+ui.analysisRect.x+'" y="'+ui.analysisRect.y+'" width="'+ui.analysisRect.w+'" height="'+ui.analysisRect.h+'" fill="#d6952d30" stroke="#d6952d" stroke-width="'+1.5/z+'"/>':'')+'</svg></div><div class="analysis-caption"><span><i class="legend green"></i>条带 ROI</span><span><i class="legend blue"></i>背景 ROI</span><span><i class="legend amber"></i>显示裁剪范围</span><span>'+(separateFrames?'在未旋转原图上拖框裁剪。':'在图像上拖框，拖动已选条带框可调整位置。')+'定量始终读取原始 '+s.bitDepth+'-bit 像素。</span></div><div class="split-row"><div class="analysis-readout"><h3>定量设置</h3>'+B.range('analysis','brightness',o.brightness,0,200,'显示亮度','%')+B.range('analysis','contrast',o.contrast,0,200,'显示对比度','%')+'<p class="hint">深色条带：校正积分 = 背景均值 × ROI 面积 − ROI 像素和。'+(o.analysis?.background==='roi'?'请框选背景 ROI 后读取校正信号。':!o.analysis?'旧版项目未框选背景时使用方向积分。':'当前背景处理以所选分析方法为准。')+'有效的零值与负值保留在统计中。负值提示目标信号低于背景；计算比值时，参照信号须大于 0。</p></div><div class="roi-editor"><h3>选中 ROI 的原图坐标</h3>'+(rois.find(r=>r.id===ui.roiId)?'<div class="field-grid four">'+['x','y','w','h'].map(f=>B.input('roi',f,Math.round(rois.find(r=>r.id===ui.roiId)[f]),f.toUpperCase(),'type="number" min="0"')).join('')+'</div>'+B.select('roi','sampleIndex',rois.find(r=>r.id===ui.roiId).sampleIndex,g.samples.map((s,i)=>[i,s.id+' · '+s.group]),'对应样本')+B.btn('delete-roi','删除此 ROI','trash'):'<p class="hint">点击原图中的绿色框，精确修改位置和尺寸。</p>')+'</div></div>'+(B.imagejPanel?B.imagejPanel(p,g,o,s):'')+'<div class="section-title"><h2>灰度结果 <small>'+records.length+' 个 ROI</small></h2><div class="button-row">'+B.btn('results-xlsx','导出 Excel','export')+B.btn('to-stats','查看统计','chart')+'</div></div><div class="table-scroll"><table><thead><tr><th>ROI</th><th>样本</th><th>分组</th><th>面积 px²</th><th>原始积分</th><th>校正积分</th><th>目的/参照</th><th>提示</th></tr></thead><tbody>'+records.map((r,i)=>'<tr class="'+(r.issue?'warning-row':'')+'" data-action="roi-select" data-id="'+r.roi.id+'"><td>'+(i+1)+'</td><td>'+e(r.sampleId)+'</td><td>'+e(r.group)+'</td><td>'+r.area+'</td><td>'+B.format(r.raw)+'</td><td>'+B.format(r.corrected)+'</td><td>'+B.format(r.ratio)+'</td><td>'+e(r.issue||'—')+'</td></tr>').join('')+'</tbody></table></div></section>';
+    return'<section class="analysis-page"><div class="page-heading"><div><h1>原图与灰度分析</h1><p>'+e(s.name)+' <span class="tag">'+s.bitDepth+'-bit 原始像素</span> '+s.width+' × '+s.height+' px</p></div>'+B.btn('original','导出原始文件','save')+'</div><div class="analysis-settings">'+B.select('analysis-ui','analysisId',o.id,g.objects.filter(v=>v.type==='image').map(v=>[v.id,v.protein||v.name]),'图像')+B.input('analysis','protein',o.protein,'蛋白')+B.input('analysis','mw',o.mw,'分子量 kDa')+B.select('analysis','referenceId',o.referenceId,[['','不归一到参照'],...g.objects.filter(v=>v.type==='image'&&v.id!==o.id).map(v=>[v.id,v.protein||v.name])],'参照蛋白')+B.select('analysis','polarity',o.polarity,[['dark','深色条带 / 浅背景'],['light','浅色条带 / 深背景']],'信号方向')+'</div><div class="analysis-tools">'+[['roi','框选条带','rect'],['background','框选背景','rect'],['crop','框选裁剪','crop']].map(([id,t,icon])=>B.btn('analysis-tool',t,icon,'data-id="'+id+'" class="'+(ui.analysisTool===id?'chosen':'')+'"')).join('')+B.btn('auto-rois','按泳道生成 ROI','grid')+B.btn('copy-rois','同步到其他蛋白','copy')+B.btn('clear-rois','清空 ROI','trash')+B.btn('clear-bg','清除背景','close')+'<span class="toolbar-spacer"></span>'+B.ib('analysis-zoom-out','缩小原图','minus')+'<span>'+Math.round(z*100)+'%</span>'+B.ib('analysis-zoom-in','放大原图','plus')+'</div>'+review+'<div class="analysis-image-scroll"><svg '+(cropMode?'data-display-crop="true" ':'')+'id="analysis-image" width="'+s.width*z+'" height="'+s.height*z+'" viewBox="0 0 '+s.width+' '+s.height+'" role="img" aria-label="原图 ROI 框选区">'+B.objectMarkup(src,p.sources)+(cropMode||!rotation?'<rect x="'+o.crop.x+'" y="'+o.crop.y+'" width="'+o.crop.w+'" height="'+o.crop.h+'" fill="none" stroke="#d6952d" stroke-width="'+1.5/z+'" stroke-dasharray="6 4" pointer-events="none"/>':'')+rois.map(roiMarkup).join('')+(o.background&&!separateFrames?'<rect x="'+o.background.x+'" y="'+o.background.y+'" width="'+o.background.w+'" height="'+o.background.h+'" fill="#477bc020" stroke="#477bc0" stroke-width="'+1.5/z+'"/>':'')+(ui.analysisRect?'<rect x="'+ui.analysisRect.x+'" y="'+ui.analysisRect.y+'" width="'+ui.analysisRect.w+'" height="'+ui.analysisRect.h+'" fill="#d6952d30" stroke="#d6952d" stroke-width="'+1.5/z+'"/>':'')+'</svg></div><div class="analysis-caption"><span><i class="legend green"></i>条带 ROI</span><span><i class="legend blue"></i>背景 ROI</span><span><i class="legend amber"></i>显示裁剪范围</span><span>'+(separateFrames?'在未旋转原图上拖框裁剪。':'在图像上拖框，拖动已选条带框可调整位置。')+'定量始终读取原始 '+s.bitDepth+'-bit 像素。</span></div><div class="split-row"><div class="analysis-readout"><h3>定量设置</h3>'+B.range('analysis','brightness',o.brightness,0,200,'显示亮度','%')+B.range('analysis','contrast',o.contrast,0,200,'显示对比度','%')+'<p class="hint">深色条带：校正积分 = 背景均值 × ROI 面积 − ROI 像素和。'+(o.analysis?.background==='roi'?'请框选背景 ROI 后读取校正信号。':!o.analysis?'旧版项目未框选背景时使用方向积分。':'当前背景处理以所选分析方法为准。')+'有效的零值与负值保留在统计中。负值提示目标信号低于背景；计算比值时，参照信号须大于 0。</p></div><div class="roi-editor"><h3>选中 ROI 的原图坐标</h3>'+(rois.find(r=>r.id===ui.roiId)?'<div class="field-grid four">'+['x','y','w','h'].map(f=>B.input('roi',f,Math.round(rois.find(r=>r.id===ui.roiId)[f]),f.toUpperCase(),'type="number" min="0"')).join('')+'</div>'+B.select('roi','sampleIndex',rois.find(r=>r.id===ui.roiId).sampleIndex,g.samples.map((s,i)=>[i,s.id+' · '+s.group]),'对应样本')+B.btn('delete-roi','删除此 ROI','trash'):'<p class="hint">点击原图中的绿色框，精确修改位置和尺寸。</p>')+'</div></div>'+(B.imagejPanel?B.imagejPanel(p,g,o,s):'')+'<div class="section-title"><h2>灰度结果 <small>'+records.length+' 个 ROI</small></h2><div class="button-row">'+B.btn('results-xlsx','导出 Excel','export')+B.btn('to-stats','查看统计','chart')+'</div></div><div class="table-scroll"><table><thead><tr><th>泳道</th><th>样本</th><th>分组</th><th>面积 px²</th><th>原始积分</th><th>校正积分</th><th>目的/参照</th><th>提示</th></tr></thead><tbody>'+records.map(r=>'<tr class="'+(r.issue?'warning-row':'')+'" data-action="roi-select" data-id="'+r.roi.id+'"><td>'+r.lane+'</td><td>'+e(r.sampleId)+'</td><td>'+e(r.group)+'</td><td>'+r.area+'</td><td>'+B.format(r.raw)+'</td><td>'+B.format(r.corrected)+'</td><td>'+B.format(r.ratio)+'</td><td>'+e(r.issue||'—')+'</td></tr>').join('')+'</tbody></table></div></section>';
   };
   B.format=v=>v===null||v===undefined||!Number.isFinite(v)?'—':Math.abs(v)>=1000000?Number(v).toExponential(3):Number(v).toLocaleString('en-US',{maximumFractionDigits:4});
   B.design=()=>{
@@ -1614,7 +1653,14 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
     const scope=el.dataset.scope,field=el.dataset.field;if(!scope||!B.state.p)return;let value=el.type==='checkbox'?el.checked:el.type==='number'||el.type==='range'?Number(el.value):el.value;
     try{
       if(scope==='baseline'||scope==='condition')return;
-      if(scope==='modal'){const m=B.state.ui.modal;if(m.type==='library')m.record[field]=value;else m[field]=value;return;}
+      if(scope==='modal'){const m=B.state.ui.modal;if(m.type==='library')m.record[field]=value;else{
+        m[field]=value;
+        if(m.type==='wizard'&&['mode','repeats','groups','factors','conditions'].includes(field)){
+          m.preview='';m.removalCount=0;
+          if(field==='mode')B.render();
+          else{const body=el.closest('[role="dialog"]');body?.querySelector('pre')?.remove();body?.querySelector('[role="alert"]')?.remove();const label=body?.querySelector('[data-action="apply-design"] span');if(label)label.textContent='应用设计';}
+        }
+      }return;}
       if(scope==='checkgroup'){B.state.ui.checkedGroups=value?[...new Set([...B.state.ui.checkedGroups,field])]:B.state.ui.checkedGroups.filter(v=>v!==field);B.render();return;}
       if(scope==='ui'||scope==='analysis-ui'){B.state.ui[field]=value;if(field==='analysisId'){B.state.ui.roiId='';B.state.ui.analysisZoom=0;}B.render();return;}
       B.commit('修改 '+field,(p,g)=>{
@@ -1710,7 +1756,7 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
     if(!gesture)return;const ge=gesture,ui=B.state.ui;gesture=null;ui.guideX=null;ui.guideY=null;
     try{
       if(ge.type==='marquee'){const r=ui.marquee;ui.selected=[...new Set([...ge.prior,...B.getGroup().objects.filter(o=>{const b=B.objectBounds(o);return o.visible!==false&&b.x>=r.x&&b.y>=r.y&&b.x+b.w<=r.x+r.w&&b.y+b.h<=r.y+r.h;}).map(o=>o.id)])];ui.marquee=null;B.render();return;}
-      if(ge.type==='analysis'){const r=ui.analysisRect;ui.analysisRect=null;if(!r||r.w<2||r.h<2){B.render();return;}B.commit(ge.mode==='crop'?'修改显示裁剪范围':ge.mode==='background'?'框选背景 ROI':'框选条带 ROI',(p,g)=>{const o=g.objects.find(o=>o.id===ge.objectId);if(o.locked)throw Error('此图像已锁定，请先解锁。');const s=p.sources.find(s=>s.id===o.sourceId),rect=B.rectPixels(s,r);if(ge.mode==='crop'){o.crop=rect;if(o.lockRatio)o.h=o.w*rect.h/rect.w;}else if(ge.mode==='background')o.background=rect;else{let i=0;while(o.rois.some(r=>r.sampleIndex===i))i++;if(i>=g.samples.length)throw Error('每条泳道已有一个 ROI。请删除多余框或添加泳道。');const roi={...rect,id:B.uid(),sampleIndex:i};o.rois.push(roi);ui.roiId=roi.id;}});return;}
+      if(ge.type==='analysis'){const r=ui.analysisRect;ui.analysisRect=null;if(!r||r.w<2||r.h<2){B.render();return;}B.commit(ge.mode==='crop'?'修改显示裁剪范围':ge.mode==='background'?'框选背景 ROI':'框选条带 ROI',(p,g)=>{const o=g.objects.find(o=>o.id===ge.objectId);if(o.locked)throw Error('此图像已锁定，请先解锁。');const s=p.sources.find(s=>s.id===o.sourceId),rect=B.rectPixels(s,r);if(ge.mode==='crop'){o.crop=rect;if(o.lockRatio)o.h=o.w*rect.h/rect.w;}else if(ge.mode==='background')o.background=rect;else{let i=0;while(o.rois.some((r,j)=>(r.sampleIndex??j)===i))i++;if(i>=g.samples.length)throw Error('每条泳道已有一个 ROI。请删除多余框或添加泳道。');const roi={...rect,id:B.uid(),sampleIndex:i};o.rois.push(roi);ui.roiId=roi.id;}});return;}
       if(['move','resize','roi-move'].includes(ge.type)&&ge.moved){B.log(B.state.p,ge.type==='move'?'移动对象':ge.type==='resize'?'缩放对象':'移动 ROI','原图像素未修改。');B.validate(B.state.p);B.state.past.push(ge.base);if(B.state.past.length>35)B.state.past.shift();B.state.future=[];B.persist();B.render();}else if(ge.type!=='pan'){if(ge.base)B.state.p=ge.base;B.render();}
     }catch(err){B.state.p=ge.base;ui.analysisRect=null;B.render();B.toast(err.message);}
   };
@@ -1731,23 +1777,6 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
 
 (function(B){
   'use strict';
-  const split=s=>String(s||'').split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);
-  B.designSamples=config=>{
-    const repeats=Number(config.repeats??1);if(!Number.isInteger(repeats)||repeats<1||repeats>200)throw Error('每组样本数必须为 1–200。');
-    let rows=[];
-    if(config.mode==='linear')rows=split(config.groups).map(group=>({group,factors:{分组:group}}));
-    else if(config.mode==='matrix'){
-      const factors=String(config.factors||'').split('\n').filter(s=>s.trim()).map(line=>{const at=line.search(/[:：]/);if(at<1)throw Error('因素请写成“因素名:水平1,水平2”。');return{name:line.slice(0,at).trim(),levels:split(line.slice(at+1))};});
-      if(!factors.length||factors.length>5||factors.some(f=>!f.levels.length)||new Set(factors.map(f=>f.name)).size!==factors.length)throw Error('请设置 1–5 个不重名且有水平的因素。');
-      rows=[{factors:{}}];for(const f of factors){if(rows.length*f.levels.length*repeats>200)throw Error('设计超过 200 条泳道。');rows=rows.flatMap(r=>f.levels.map(v=>({factors:{...r.factors,[f.name]:v}})));}rows=rows.map(r=>({...r,group:Object.values(r.factors).join(' / ')}));
-    }else if(config.mode==='conditions'){
-      const conditions=String(config.conditions||'').split('\n').filter(s=>s.trim()).map(line=>{const at=line.search(/[:：]/);if(at<1)throw Error('条件请写成“条件名:-,+,-,+”。');return{name:line.slice(0,at).trim(),values:split(line.slice(at+1)).map(v=>v==='−'?'-':v)};});
-      const count=conditions[0]?.values.length;if(!count||conditions.some(c=>c.values.length!==count||c.values.some(v=>!['+','-'].includes(v)))||new Set(conditions.map(c=>c.name)).size!==conditions.length)throw Error('各条件必须具有相同泳道数，且只使用 + 或 -。');
-      rows=Array.from({length:count},(_,i)=>{const factors=Object.fromEntries(conditions.map(c=>[c.name,c.values[i]]));return{factors,group:Object.entries(factors).map(([k,v])=>k+v).join(' / ')};});
-    }else throw Error('实验设计模式无效。');
-    if(!rows.length||rows.length*repeats>200)throw Error('请设置 1–200 条泳道。');
-    const counts=new Map();return rows.flatMap(r=>Array.from({length:repeats},()=>{const replicate=(counts.get(r.group)||0)+1;counts.set(r.group,replicate);return{...r,replicate,include:true};})).map((s,i)=>({...s,id:'S'+(i+1)}));
-  };
   B.scopedGroups=(p,g,scope)=>scope==='topic'?p.groups.filter(v=>(v.topic||p.name)===(g.topic||p.name)):scope==='experiment'?p.groups.filter(v=>v.experiment===g.experiment&&(v.topic||p.name)===(g.topic||p.name)):[g];
   B.replaceSource=(project,group,imageId,source)=>{
     const image=group.objects.find(v=>v.id===imageId&&v.type==='image');if(!image)throw Error('待替换图像不存在。');if(image.locked)throw Error('请先解锁图像。');
@@ -1791,7 +1820,23 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
   const modal=B.modal;B.modal=()=>{
     const m=ui().modal;if(!m)return '';
     if(m.type==='methods')return dialog('灰度计算方式',check('applyAll',m.applyAll,'同时应用当前图组的全部蛋白')+check('convert8',m.convert8,'转为 8-bit 灰度图')+select('rgb',m.rgb,[['mean','ImageJ 等权 RGB 平均'],['luminance','加权亮度 0.299 / 0.587 / 0.114']],'彩色图转换')+select('background',m.background,[['none','不扣背景'],['rolling','ImageJ 滚球背景'],['roi','背景框均值']],'背景处理')+input('radius',m.radius,'Rolling Ball Radius px','type="number" min="0" max="100" step="1"')+check('presmooth',m.presmooth,'滚球前 3×3 平滑')+input('rotation',m.rotation||0,'分析校正旋转角度 °','type="number" min="-180" max="180" step="0.5"')+select('method',m.method,[['rect','自动矩形 ROI'],['ellipse','自动椭圆 ROI'],['profile','泳道峰面积']],'选区模式')+select('profileAxis',m.profileAxis||'y',[['y','沿泳道纵向 y'],['x','沿条带横向 x']],'峰图方向')+'<p class="hint">计算使用独立副本，原文件与排版预览均保留。16-bit 转 8-bit 按整张原图范围缩放；半径 0 关闭滚球。切换方法不会改变显示亮度和对比度。</p>',B.btn('apply-methods','应用设置','check','class="primary"'));
-    if(m.type==='wizard')return dialog('实验设计',select('mode',m.mode,[['linear','单因素分组'],['matrix','多因素矩阵'],['conditions','± 条件模式']],'设计模式')+input('repeats',m.repeats,'每个组合的样本数','type="number" min="1" max="200"')+textarea('groups',m.groups,'单因素分组（逗号或换行）')+textarea('factors',m.factors,'多因素：每行 因素名:水平1,水平2')+textarea('conditions',m.conditions,'±条件：每行 条件名:-,+,-,+')+'<p class="hint">点击预览核对泳道和分组，再应用。现有 ROI 保留泳道索引；超过新样本数的 ROI 会移除，可撤销。</p>'+(m.preview?'<pre>'+e(m.preview)+'</pre>':''),B.btn('preview-design','预览泳道','grid')+B.btn('apply-design','应用设计','check','class="primary"'));
+    if(m.type==='wizard'){
+      const presets=p().designPresets||[];
+      const fields={
+        linear:()=>textarea('groups',m.groups,'按上样顺序输入分组（逗号或换行）'),
+        matrix:()=>textarea('factors',m.factors,'每行一个因素，例如 处理:对照,给药'),
+        conditions:()=>textarea('conditions',m.conditions,'每行一个条件，例如 刺激:-,+,-,+')
+      };
+      const controls=select('mode',m.mode,[['linear','单因素分组'],['matrix','多因素矩阵'],['conditions','± 条件模式']],'设计模式')+
+        input('repeats',m.repeats,'每个组合的样本数','type="number" min="1" max="200"')+fields[m.mode]();
+      const picker=presets.length?select('presetName',m.presetName,[['','选择预设'],...presets.map(v=>[v.name,v.name])],'本项目的分组预设')+
+        '<div class="button-row">'+B.btn('load-design-preset','载入预设')+B.btn('delete-design-preset','删除预设')+'</div>':'';
+      const save=input('newPresetName',m.newPresetName,'预设名称','maxlength="80"')+B.btn('save-design-preset','保存为分组预设');
+      const info='<p class="hint">预设可在本项目的其他图组复用。载入后可修改，点击应用才会更新当前图组的泳道和样本。</p>';
+      return dialog('实验设计',picker+controls+save+info+(m.preview?'<pre>'+e(m.preview)+'</pre>':'')+
+        (m.removalCount?'<p role="alert">新设计会移除 '+m.removalCount+' 个超出泳道范围的 ROI。请核对预览后确认，可撤销。</p>':''),
+        B.btn('preview-design','预览泳道','grid')+B.btn('apply-design',m.removalCount?'确认移除并应用':'应用设计','check','class="primary"'));
+    }
     if(m.type==='newgroup')return dialog('新建图组',input('name',m.name,'图组名称')+input('topic',m.topic||g().topic||p().name,'所属课题')+input('experiment',m.experiment,'所属实验'),B.btn('create-group','创建图组','plus','class="primary"'));
     if(m.type==='node')return dialog(m.kind==='topic'?'新建课题':'新建实验',input('name',m.name,'名称')+(m.kind==='experiment'?input('topic',m.topic,'所属课题'):''),B.btn('save-node',m.old?'保存':'创建','plus','class="primary"'));
     if(m.type==='delete-node')return dialog('删除目录', '<p>删除 '+e(m.name)+'。图组可从“找回图组”恢复；提升下级会保留全部图组。</p>',B.btn('promote-node','仅删除本项，下级提升一级','folder')+B.btn('cascade-node','删除本项及全部下级','trash'));
@@ -1850,9 +1895,42 @@ html,body,#app,.app-main,.editor-center,.canvas-viewport,#canvas-content{backgro
     methods:()=>{ui().modal={type:'methods',...(o().analysis||{...B.analysisDefaults(),convert8:false,background:o().background?'roi':'none'})};B.render();},
     'apply-methods':()=>{const m=ui().modal,a=B.validateAnalysis(Object.fromEntries(['convert8','rgb','background','radius','presmooth','method','rotation','profileAxis'].map(k=>[k,m[k]])));if(m.applyAll)B.commit('统一图组灰度分析方法',(_project,group)=>{const images=group.objects.filter(v=>v.type==='image');if(images.some(v=>v.locked))throw Error('请先解锁全部蛋白，再统一方法。');for(const image of images){image.analysis={...a};for(const roi of image.rois)delete roi.shape;}ui().modal=null;});else B.editAnalysis('设置灰度分析方法',v=>{v.analysis={...a};for(const r of v.rois)delete r.shape;ui().modal=null;});},
     'detect-rois':()=>B.editAnalysis('自动定位条带',(v,project,group)=>{v.analysis ||= B.analysisDefaults();const s=project.sources.find(s=>s.id===v.sourceId);if(!group.samples.length)throw Error('请先在实验设计中设置样本与分组。');v.rois=B.detectBandROIs(s,v.crop,group.samples.length,v.analysis,v.polarity);ui().roiId=v.rois[0]?.id||'';}),
-    wizard:()=>{ui().projectTools=false;ui().modal={type:'wizard',mode:'linear',repeats:1,groups:'',factors:'',conditions:''};B.render();},
+    wizard:()=>{ui().projectTools=false;ui().modal={type:'wizard',mode:'linear',repeats:1,groups:'',factors:'',conditions:'',presetName:'',newPresetName:''};B.render();},
+    'save-design-preset':()=>{
+      const m=ui().modal,name=m.newPresetName.trim();
+      if(!name||name.length>80)throw Error('请填写 1–80 字的预设名称。');
+      const config={mode:m.mode,repeats:Number(m.repeats),groups:m.groups,factors:m.factors,conditions:m.conditions};
+      B.designSamples(config);
+      B.commit('保存分组预设',project=>{
+        const presets=project.designPresets??=[];
+        if(presets.some(v=>v.name===name))throw Error('已有同名预设，请换一个名称。');
+        presets.push({name,...config});m.presetName=name;m.newPresetName='';
+      });
+    },
+    'load-design-preset':()=>{
+      const m=ui().modal,preset=p().designPresets?.find(v=>v.name===m.presetName);
+      if(!preset)throw Error('请先选择分组预设。');
+      const {mode,repeats,groups,factors,conditions}=preset;
+      Object.assign(m,{mode,repeats,groups,factors,conditions,preview:'',removalCount:0});
+      actions['preview-design']();
+    },
+    'delete-design-preset':()=>{
+      const m=ui().modal;
+      if(!p().designPresets?.some(v=>v.name===m.presetName))throw Error('请先选择分组预设。');
+      B.commit('删除分组预设',project=>{project.designPresets=project.designPresets.filter(v=>v.name!==m.presetName);m.presetName='';});
+    },
     'preview-design':()=>{const m=ui().modal;m.preview=B.designSamples(m).map((v,i)=>(i+1)+'\t'+v.id+'\t'+v.group+'\t重复 '+v.replicate).join('\n');B.render();},
-    'apply-design':()=>{const m=ui().modal,samples=B.designSamples(m);B.commit('应用实验设计',(project,group)=>{group.samples=samples;group.design={mode:m.mode};for(const image of group.objects.filter(v=>v.type==='image'))image.rois=image.rois.filter(r=>r.sampleIndex<samples.length);ui().modal=null;});},
+    'apply-design':()=>{
+      const m=ui().modal,samples=B.designSamples(m);
+      const images=g().objects.filter(v=>v.type==='image');
+      const removed=images.reduce((n,image)=>n+image.rois.filter((r,i)=>(r.sampleIndex??i)>=samples.length).length,0);
+      if(removed&&m.removalCount!==removed){m.removalCount=removed;actions['preview-design']();return;}
+      B.commit('应用实验设计',(_project,group)=>{
+        group.samples=samples;group.design={mode:m.mode};
+        for(const image of group.objects.filter(v=>v.type==='image'))image.rois=image.rois.filter((r,i)=>(r.sampleIndex??i)<samples.length);
+        ui().modal=null;
+      });
+    },
     'new-topic':()=>{ui().modal={type:'node',kind:'topic',name:'新课题'};B.render();},
     'new-experiment':()=>{ui().modal={type:'node',kind:'experiment',name:'新实验',topic:g().topic||p().name};B.render();},
     'save-node':()=>{const m=ui().modal;if(!m.name?.trim())throw Error('名称不能为空。');B.commit('新建'+(m.kind==='topic'?'课题':'实验'),project=>{project.topics ||= [];project.experiments ||= [];if(m.old){for(const group of project.groups){if(m.kind==='topic'&&(group.topic||project.name)===m.old)group.topic=m.name.trim();if(m.kind==='experiment'&&group.experiment===m.old&&(group.topic||project.name)===m.topic)group.experiment=m.name.trim();}if(m.kind==='topic'){project.topics=project.topics.map(t=>t===m.old?m.name.trim():t);project.experiments.forEach(v=>{if(v.topic===m.old)v.topic=m.name.trim();});}else project.experiments.forEach(v=>{if(v.topic===m.topic&&v.name===m.old)v.name=m.name.trim();});ui().modal=null;return;}if(m.kind==='topic'){if(project.topics.includes(m.name.trim()))throw Error('课题名称已存在。');project.topics.push(m.name.trim());}else{const topic=m.topic?.trim()||project.name;if(project.experiments.some(v=>v.topic===topic&&v.name===m.name.trim()))throw Error('实验名称已存在。');project.experiments.push({topic,name:m.name.trim()});}ui().modal=null;});},

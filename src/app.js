@@ -155,7 +155,14 @@
     const scope=el.dataset.scope,field=el.dataset.field;if(!scope||!B.state.p)return;let value=el.type==='checkbox'?el.checked:el.type==='number'||el.type==='range'?Number(el.value):el.value;
     try{
       if(scope==='baseline'||scope==='condition')return;
-      if(scope==='modal'){const m=B.state.ui.modal;if(m.type==='library')m.record[field]=value;else m[field]=value;return;}
+      if(scope==='modal'){const m=B.state.ui.modal;if(m.type==='library')m.record[field]=value;else{
+        m[field]=value;
+        if(m.type==='wizard'&&['mode','repeats','groups','factors','conditions'].includes(field)){
+          m.preview='';m.removalCount=0;
+          if(field==='mode')B.render();
+          else{const body=el.closest('[role="dialog"]');body?.querySelector('pre')?.remove();body?.querySelector('[role="alert"]')?.remove();const label=body?.querySelector('[data-action="apply-design"] span');if(label)label.textContent='应用设计';}
+        }
+      }return;}
       if(scope==='checkgroup'){B.state.ui.checkedGroups=value?[...new Set([...B.state.ui.checkedGroups,field])]:B.state.ui.checkedGroups.filter(v=>v!==field);B.render();return;}
       if(scope==='ui'||scope==='analysis-ui'){B.state.ui[field]=value;if(field==='analysisId'){B.state.ui.roiId='';B.state.ui.analysisZoom=0;}B.render();return;}
       B.commit('修改 '+field,(p,g)=>{
@@ -251,7 +258,7 @@
     if(!gesture)return;const ge=gesture,ui=B.state.ui;gesture=null;ui.guideX=null;ui.guideY=null;
     try{
       if(ge.type==='marquee'){const r=ui.marquee;ui.selected=[...new Set([...ge.prior,...B.getGroup().objects.filter(o=>{const b=B.objectBounds(o);return o.visible!==false&&b.x>=r.x&&b.y>=r.y&&b.x+b.w<=r.x+r.w&&b.y+b.h<=r.y+r.h;}).map(o=>o.id)])];ui.marquee=null;B.render();return;}
-      if(ge.type==='analysis'){const r=ui.analysisRect;ui.analysisRect=null;if(!r||r.w<2||r.h<2){B.render();return;}B.commit(ge.mode==='crop'?'修改显示裁剪范围':ge.mode==='background'?'框选背景 ROI':'框选条带 ROI',(p,g)=>{const o=g.objects.find(o=>o.id===ge.objectId);if(o.locked)throw Error('此图像已锁定，请先解锁。');const s=p.sources.find(s=>s.id===o.sourceId),rect=B.rectPixels(s,r);if(ge.mode==='crop'){o.crop=rect;if(o.lockRatio)o.h=o.w*rect.h/rect.w;}else if(ge.mode==='background')o.background=rect;else{let i=0;while(o.rois.some(r=>r.sampleIndex===i))i++;if(i>=g.samples.length)throw Error('每条泳道已有一个 ROI。请删除多余框或添加泳道。');const roi={...rect,id:B.uid(),sampleIndex:i};o.rois.push(roi);ui.roiId=roi.id;}});return;}
+      if(ge.type==='analysis'){const r=ui.analysisRect;ui.analysisRect=null;if(!r||r.w<2||r.h<2){B.render();return;}B.commit(ge.mode==='crop'?'修改显示裁剪范围':ge.mode==='background'?'框选背景 ROI':'框选条带 ROI',(p,g)=>{const o=g.objects.find(o=>o.id===ge.objectId);if(o.locked)throw Error('此图像已锁定，请先解锁。');const s=p.sources.find(s=>s.id===o.sourceId),rect=B.rectPixels(s,r);if(ge.mode==='crop'){o.crop=rect;if(o.lockRatio)o.h=o.w*rect.h/rect.w;}else if(ge.mode==='background')o.background=rect;else{let i=0;while(o.rois.some((r,j)=>(r.sampleIndex??j)===i))i++;if(i>=g.samples.length)throw Error('每条泳道已有一个 ROI。请删除多余框或添加泳道。');const roi={...rect,id:B.uid(),sampleIndex:i};o.rois.push(roi);ui.roiId=roi.id;}});return;}
       if(['move','resize','roi-move'].includes(ge.type)&&ge.moved){B.log(B.state.p,ge.type==='move'?'移动对象':ge.type==='resize'?'缩放对象':'移动 ROI','原图像素未修改。');B.validate(B.state.p);B.state.past.push(ge.base);if(B.state.past.length>35)B.state.past.shift();B.state.future=[];B.persist();B.render();}else if(ge.type!=='pan'){if(ge.base)B.state.p=ge.base;B.render();}
     }catch(err){B.state.p=ge.base;ui.analysisRect=null;B.render();B.toast(err.message);}
   };

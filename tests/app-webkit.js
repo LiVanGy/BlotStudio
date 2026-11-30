@@ -38,6 +38,37 @@
   const reset=()=>{B.state.p=B.syntheticProject();B.state.ui={...JSON.parse(JSON.stringify(defaults)),tab:'design',group:B.state.p.activeGroup,selected:[],analysisId:'',modal:null};B.state.past=[];B.state.future=[];B.render();};
   reset();
   await check('Page renders real controls and editable simulated images',()=>{assert(document.title.includes('BlotStudio'),'Wrong page');assert(document.querySelectorAll('[data-action="tab"]').length===4,'Workflow navigation missing');assert(B.getGroup().objects.filter(o=>o.type==='image').length===3,'Images missing');for(const button of document.querySelectorAll('.app-header button')){const r=button.getBoundingClientRect();assert(r.left>=0&&r.right<=innerWidth+1,'Header control is clipped: '+button.textContent);}});
+  await check('Saved lane designs reopen and load without overwriting measurements; shrinking requires confirmation',async()=>{
+    reset();click('wizard');change('modal','groups','Vehicle,Drug');change('modal','newPresetName','Two groups');
+    click('save-design-preset');assert(B.state.p.designPresets.length===1,'Preset was not saved');
+    const encoded=JSON.stringify(B.state.p);
+    await B.openProject(new File([encoded],'lanes.wbproj',{type:'application/json'}));
+    click('wizard');change('modal','presetName','Two groups');click('load-design-preset');
+    assert(one('[data-field="groups"]').value==='Vehicle,Drug','Preset did not restore the grouping');
+    assert(one('[role="dialog"] pre').textContent.includes('Drug'),'Loaded design has no preview');
+    assert(B.getGroup().samples.length===12,'Loading altered the active experiment');
+    const originalCount=B.getGroup().objects.filter(v=>v.type==='image').reduce((n,v)=>n+v.rois.length,0);
+    click('apply-design');
+    assert(one('[role="alert"]').textContent.includes(String(originalCount-6)),'Loss count missing');
+    assert(B.getGroup().samples.length===12,'Confirmation did not protect measurements');
+    change('modal','groups','A,B');assert(!document.querySelector('[role="dialog"] pre'),'Stale preview');
+    click('apply-design');assert(!!B.state.ui.modal,'Change bypassed confirmation');click('apply-design');
+    assert(B.getGroup().samples.length===2&&B.getGroup().samples[1].group==='B','Confirmed design was not applied');
+    click('wizard');change('modal','presetName','Two groups');click('delete-design-preset');
+    assert(B.state.p.designPresets.length===0&&B.getGroup().samples.length===2,'Deleting changed measurements');reset();
+  });
+  await check('ROI review follows actual lane assignment and shows missing lanes after deletion',()=>{
+    reset();B.state.ui.tab='analysis';const image=B.getAnalysis();
+    const first=image.rois[0],fourth=image.rois[3];image.rois=[fourth,first];B.state.ui.roiId='';B.render();
+    assert(one('[data-roi="'+fourth.id+'"] text').textContent==='4','Original overlay mislabeled lane four');
+    const rows=Array.from(document.querySelectorAll('tr[data-action="roi-select"]'));
+    assert(rows.map(row=>row.cells[0].textContent).join(',')==='1,4','Results did not follow actual lane order');
+    assert(one('.lane-review').textContent.includes('缺少 ROI：2、3、5'),'Missing lane indicator');
+    one('.lane-review [aria-label="下一条"]').click();assert(B.state.ui.roiId===first.id,'First selection incorrect');
+    one('.lane-review [aria-label="下一条"]').click();assert(B.state.ui.roiId===fourth.id,'Wrong next selection');
+    assert(one('.lane-review [aria-label="下一条"]').disabled,'Past last lane');
+    one('.lane-review [aria-label="上一条"]').click();assert(B.state.ui.roiId===first.id,'Wrong previous selection');reset();
+  });
   await check('Matrix wizard previews and applies twelve distinct sample lanes',()=>{click('wizard');change('modal','mode','matrix');change('modal','repeats',3);change('modal','factors','基因型:WT,cKO\n处理:Vehicle,Drug');click('preview-design');assert(document.querySelector('[role="dialog"]').textContent.includes('cKO / Drug'),'Preview missing');click('apply-design');assert(B.getGroup().samples.length===12,'Lane count');assert(B.getGroup().samples[9].factors.处理==='Drug','Factor identity');assert(B.state.ui.modal===null,'Dialog did not close');});
   await check('Condition form calculates planned volume while keeping actual use blank',()=>{click('open-conditions-editor');change('condition','name','SYNTHETIC loading QA');one('[data-action="condition-section"][data-id="lanes"]').click();change('condition','gels.0.lanes.0.concentration',2);change('condition','gels.0.lanes.0.target',20);assert(B.state.ui.conditionDraft.gels[0].lanes[0].planned==='10','Calculation mismatch');assert(B.state.ui.conditionDraft.gels[0].lanes[0].actual==='','Actual amount invented');click('save-conditions');assert(B.state.p.conditionRecords[0].name==='SYNTHETIC loading QA','Condition not saved');});
   await check('Analysis controls change ellipse method and retain immutable source pixels',()=>{reset();B.state.ui.tab='analysis';B.render();const source=B.state.p.sources[0],encoded=source.pixels;click('methods');change('modal','background','none');change('modal','convert8',false);change('modal','method','ellipse');click('apply-methods');assert(B.getAnalysis().analysis.method==='ellipse','Method not applied');assert(document.querySelector('#analysis-image ellipse'),'Ellipse not rendered');assert(source.pixels===encoded,'Original pixels changed');assert(B.records(B.state.p,B.getGroup())[0].area>0,'No measurement');});

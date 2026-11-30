@@ -61,6 +61,23 @@
   B.blankProject=()=>{const g=B.blankGroup();return {format:'BlotStudio',version:1,id:B.uid(),name:'WB 实验项目',activeGroup:g.id,groups:[g],sources:[],sampleLibrary:[],antibodies:[],plan:[],audit:[],demo:false};};
   B.assertRect=(s,r,label='选区')=>{if(!r||![r.x,r.y,r.w,r.h].every(Number.isFinite)||r.x<0||r.y<0||r.w<=0||r.h<=0||r.x+r.w>s.width+1e-7||r.y+r.h>s.height+1e-7)throw Error(label+' 超出原图范围或尺寸无效。');return r;};
   const validatedSources=new WeakSet();
+  const split=s=>String(s||'').split(/[,，\n]/).map(s=>s.trim()).filter(Boolean);
+  B.designSamples=config=>{
+    const repeats=Number(config.repeats??1);if(!Number.isInteger(repeats)||repeats<1||repeats>200)throw Error('每组样本数必须为 1–200。');
+    let rows=[];
+    if(config.mode==='linear')rows=split(config.groups).map(group=>({group,factors:{分组:group}}));
+    else if(config.mode==='matrix'){
+      const factors=String(config.factors||'').split('\n').filter(s=>s.trim()).map(line=>{const at=line.search(/[:：]/);if(at<1)throw Error('因素请写成“因素名:水平1,水平2”。');return{name:line.slice(0,at).trim(),levels:split(line.slice(at+1))};});
+      if(!factors.length||factors.length>5||factors.some(f=>!f.levels.length)||new Set(factors.map(f=>f.name)).size!==factors.length)throw Error('请设置 1–5 个不重名且有水平的因素。');
+      rows=[{factors:{}}];for(const f of factors){if(rows.length*f.levels.length*repeats>200)throw Error('设计超过 200 条泳道。');rows=rows.flatMap(r=>f.levels.map(v=>({factors:{...r.factors,[f.name]:v}})));}rows=rows.map(r=>({...r,group:Object.values(r.factors).join(' / ')}));
+    }else if(config.mode==='conditions'){
+      const conditions=String(config.conditions||'').split('\n').filter(s=>s.trim()).map(line=>{const at=line.search(/[:：]/);if(at<1)throw Error('条件请写成“条件名:-,+,-,+”。');return{name:line.slice(0,at).trim(),values:split(line.slice(at+1)).map(v=>v==='−'?'-':v)};});
+      const count=conditions[0]?.values.length;if(!count||conditions.some(c=>c.values.length!==count||c.values.some(v=>!['+','-'].includes(v)))||new Set(conditions.map(c=>c.name)).size!==conditions.length)throw Error('各条件必须具有相同泳道数，且只使用 + 或 -。');
+      rows=Array.from({length:count},(_,i)=>{const factors=Object.fromEntries(conditions.map(c=>[c.name,c.values[i]]));return{factors,group:Object.entries(factors).map(([k,v])=>k+v).join(' / ')};});
+    }else throw Error('实验设计模式无效。');
+    if(!rows.length||rows.length*repeats>200)throw Error('请设置 1–200 条泳道。');
+    const counts=new Map();return rows.flatMap(r=>Array.from({length:repeats},()=>{const replicate=(counts.get(r.group)||0)+1;counts.set(r.group,replicate);return{...r,replicate,include:true};})).map((s,i)=>({...s,id:'S'+(i+1)}));
+  };
   B.validate = p => {
     const id=v=>typeof v==='string'&&/^[-\w]+$/.test(v),text=v=>typeof v==='string',color=v=>typeof v==='string'&&/^(#[a-fA-F0-9]{3}|#[a-fA-F0-9]{4}|#[a-fA-F0-9]{6}|#[a-fA-F0-9]{8}|none|transparent)$/.test(v);
     if(p?.format!=='BlotStudio'||p.version!==1||!id(p.id)||!text(p.name)||!Array.isArray(p.groups)||!Array.isArray(p.sources)||!Array.isArray(p.audit)||!p.groups.length)throw Error('不是可识别的 BlotStudio v1 项目。');
@@ -75,6 +92,16 @@
       if(s.original!==undefined&&(!text(s.original)||!/^data:image\/(png|jpeg|webp|tiff);base64,[A-Za-z0-9+/]*={0,2}$/.test(s.original)))throw Error('原始文件数据格式无效。');
       if(s.rgbPixels!==undefined&&(!text(s.rgbPixels)||!/^([A-Za-z0-9+/]*={0,2})$/.test(s.rgbPixels)||atob(s.rgbPixels).length!==s.width*s.height*3))throw Error('原始 RGB 像素长度无效。');
       Object.freeze(s);sources.set(s.id,s);validatedSources.add(s);
+    }
+    if(p.designPresets!==undefined){
+      const presets=p.designPresets;
+      if(!Array.isArray(presets)||presets.length>200)throw Error('每个项目最多保存 200 个分组预设。');
+      const names=new Set();
+      for(const v of presets){
+        if(!v||!text(v.name)||!v.name.trim()||v.name.length>80||names.has(v.name)||
+          !['groups','factors','conditions'].every(key=>text(v[key])))throw Error('分组预设无效。');
+        names.add(v.name);B.designSamples(v);
+      }
     }
     if(p.topics!==undefined&&(!Array.isArray(p.topics)||p.topics.length>200||p.topics.some(v=>!text(v)||!v.trim())))throw Error('课题目录无效。');
     if(p.experiments!==undefined&&(!Array.isArray(p.experiments)||p.experiments.length>500||p.experiments.some(v=>!v||!text(v.topic)||!text(v.name))))throw Error('实验目录无效。');
